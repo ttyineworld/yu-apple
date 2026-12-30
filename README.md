@@ -1,3 +1,5 @@
+中文 | [English](README.en.md)
+
 # 宇苹果 · Yu Apple
 
 **让你的判断，成为一套有节奏的演示。**
