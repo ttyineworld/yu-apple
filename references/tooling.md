@@ -13,7 +13,15 @@
 - 标题与正文使用原生 HTML；关系图和几何图形优先 SVG。
 - 图片使用相对路径或嵌入资源，避免个人绝对路径。保留原始素材与来源记录。
 
-不要将模板的演示内容当作用户的事实。替换内容时保留工具所需结构，具体布局可自由修改。
+替换演示内容，保留工具所需结构。第 4 页用 `.yu-card` 组合相关内容，第 5 页用 `.yu-frame` 真实裁切一张虚构的长界面。可直接复用下面的结构，按取景调整宽高与焦点。须保留全图时用 `data-fit="contain"` 并检查留白。
+
+```html
+<figure class="yu-frame" style="width:780px;height:460px;--yu-focus:50% 12%">
+  <img src="images/scene.jpg" alt="说明主体与动作">
+</figure>
+```
+
+外部工具按“目标页宽 ÷ 1920”同比换算坐标与尺寸，目标单位要一致。例如 960 pt 宽页面上的 32 px 图框圆角约为 16 pt。只提供形状调节手柄的工具按同宽实图对齐。不能直接设圆角时可用圆角蒙版或预裁的透明图片。保持正文可编辑，避免把整页压成一张图片来冒充原生文件。
 
 ## 常用操作
 
@@ -26,7 +34,7 @@ node scripts/deck.mjs render --input path/to/deck.html --out path/to/output --pa
 node scripts/deck.mjs pdf --input path/to/deck.html --out path/to/output
 ```
 
-- `check`：检查页面与资源，并生成报告。溢出等自动检测结果需要结合画面判断。
+- `check` 的 `passed` 只表示技术检查结果。按 `check-report.json` 的 `report[].visualWarnings` 查看各页提示。检查器会提示较大图片缺少圆角裁切、默认卡片直角或套卡。相近位置的多行双栏清单在至少三页复现时，首个匹配页会汇总相关页码。满版、图标和明确无框的物件可保留，刻意无框时仅给对应元素标 `data-yu-unframed`。仍需目检截图可读性、关系和节奏。
 - `render`：渲染单页并生成总览。默认单页为 1920×1080；`--scale 2` 为 3840×2160。局部更新使用 `--pages`，全套最终总览需要完整页面缓存。
 - `pdf`：导出 16:9 PDF，检查页数与页面尺寸；4K 画布对应 3840×2160 的 96 dpi 渲染尺寸。PDF 中原生文字与图形不受像素尺寸限制。
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-/** 宇苹果 v0.1.0 — HTML contract: .viewport > .slide[data-page], window.yuDeck.show/fit. */
+/** 宇苹果 — HTML contract: .viewport > .slide[data-page], window.yuDeck.show/fit. */
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {createRequire} from 'node:module';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
-const VERSION = '0.1.0';
+const {version: VERSION} = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const WIDTH = 1920, HEIGHT = 1080;
 const require = createRequire(import.meta.url); // Standard local resolution; NODE_PATH works for managed runtimes.
 const help = `宇苹果 ${VERSION}
@@ -18,6 +18,7 @@ Usage:
 
 check   All pages: geometry, text clipping, image loading, browser errors. Writes check-report.json.
         Visible overflow stays a layout warning; clipped text or canvas escapes fail.
+        visualWarnings flag image frames, cards and repeated lists. A technical pass still needs visual inspection.
 render  PNG pages + overview.png + render-manifest.json. Scale 1 = 1920×1080, scale 2 = 3840×2160.
         --pages uses 1-based page positions. If source/assets changed, all pages render again.
         --tile-width defaults to 960; use 1920 for an easily zoomable overview.
@@ -110,11 +111,93 @@ async function show(state,index) {
   await state.page.evaluate(i=>window.yuDeck.show(i),index);
   await state.page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 }
+
+// Runs inside Chromium. These are review hints, never technical export failures.
+function inspectVisuals(slide) {
+  const canvas = slide.getBoundingClientRect();
+  const warnings = [];
+  const cards = '.yu-card, .shared-box';
+  function warn(element, code, reason) {
+    const box = element.getBoundingClientRect();
+    warnings.push({
+      code, reason, tag: element.tagName, class: element.className,
+      label: (element.alt || element.getAttribute('aria-label') || element.textContent.trim()).slice(0, 60),
+      bounds: [box.left - canvas.left, box.top - canvas.top, box.width, box.height].map(Math.round)
+    });
+  }
+  function hasRadius(style) {
+    return [style.borderTopLeftRadius, style.borderTopRightRadius,
+      style.borderBottomLeftRadius, style.borderBottomRightRadius].some(value => parseFloat(value) > 0);
+  }
+  function hasFrame(image, box) {
+    for (let node = image; node && node !== slide; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (style.clipPath !== 'none' || style.maskImage !== 'none') return true;
+      if (!hasRadius(style)) continue;
+      if (node === image) return true;
+      // A rounded parent only clips the child where their corners actually meet.
+      if (style.overflowX === 'visible' || style.overflowY === 'visible') continue;
+      const frame = node.getBoundingClientRect();
+      const reachesX = box.left <= frame.left + 3 || box.right >= frame.right - 3;
+      const reachesY = box.top <= frame.top + 3 || box.bottom >= frame.bottom - 3;
+      if (reachesX && reachesY) return true;
+    }
+    return false;
+  }
+  for (const element of slide.querySelectorAll('img, .yu-card, .shared-box')) {
+    if (element.closest('[data-qa-ignore], [data-yu-unframed]')) continue;
+    if (!element.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) continue;
+    const box = element.getBoundingClientRect();
+    const width = Math.min(box.right, canvas.right) - Math.max(box.left, canvas.left);
+    const height = Math.min(box.bottom, canvas.bottom) - Math.max(box.top, canvas.top);
+    if (width <= 0 || height <= 0) continue;
+    if (element.matches(cards)) {
+      if (!hasRadius(getComputedStyle(element))) {
+        warn(element, 'square-card', '卡片为直角，请核对本套圆角规范或品牌要求。');
+      }
+      if (element.parentElement.closest(cards)) {
+        warn(element, 'nested-card', '卡片中又嵌入卡片，请检查能否用间距或分隔线表达分组。');
+      }
+      continue;
+    }
+    if (!element.naturalWidth || width < 144 || height < 144 || width * height < canvas.width * canvas.height * 0.03) continue;
+    if (width >= canvas.width - 2 && height >= canvas.height - 2) continue;
+    if (element.closest('.icon, .logo, .yu-icon, .yu-logo, [role="presentation"]')) continue;
+    if (!hasFrame(element, box)) {
+      warn(element, 'square-image', '较大图片未检测到圆角裁切，请核对图框是否实际裁住图片。刻意无框的素材可标记 data-yu-unframed。');
+    }
+  }
+  // Look for a short label paired with a longer explanation on the same row.
+  // Match geometry, so plain text layouts are covered without template classes.
+  const lines = [];
+  for (const node of slide.querySelectorAll('p, h2, h3, h4, li, div, span, dt, dd')) {
+    if (node.closest('table, [data-qa-ignore]') || node.childElementCount) continue;
+    const length = node.textContent.trim().length;
+    if (!length || !node.checkVisibility({checkOpacity:true, checkVisibilityCSS:true})) continue;
+    const box = node.getBoundingClientRect();
+    if (box.width && box.height) lines.push({x:box.left - canvas.left, y:box.top - canvas.top, length});
+  }
+  const pairs = new Map();
+  const labels = lines.filter(line => line.length <= 16 && line.x < canvas.width * 0.28);
+  const descriptions = lines.filter(line => line.length > 16 && line.x > canvas.width * 0.2);
+  for (const label of labels) {
+    const detail = descriptions.find(line => Math.abs(line.y - label.y) <= 18 && line.x - label.x > 180);
+    if (!detail) continue;
+    const columns = [label.x,detail.x].map(x => Math.round(x / 48)).join('/');
+    if (!pairs.has(columns)) pairs.set(columns, new Set());
+    pairs.get(columns).add(Math.round(label.y / 48));
+  }
+  const repeatedRows = [...pairs].find(([, rows]) => rows.size >= 3);
+  return {warnings, listColumns: repeatedRows?.[0] ?? null};
+}
+
 async function auditDeck(state) {
   const report=[];
+  const lists = new Map();
   for(let i=0;i<state.ids.length;i++){
     await show(state,i);
-    const item=await state.page.locator('.viewport > .slide').nth(i).evaluate(s=>{
+    const slide = state.page.locator('.viewport > .slide').nth(i);
+    const item=await slide.evaluate(s=>{
       const b=s.getBoundingClientRect();
       const overflow=[],layoutWarnings=[];
       const candidates=s.querySelectorAll('h1,h2,h3,h4,h5,p,li,td,th,[data-qa]');
@@ -162,10 +245,25 @@ async function auditDeck(state) {
       const imageDetailWarnings=images.filter(im=>im.naturalWidth&&im.getBoundingClientRect().width*2>im.naturalWidth*1.05).map(im=>({source:im.getAttribute('src')?.slice(0,160),originalWidth:im.naturalWidth,displayWidthAt4K:Math.round(im.getBoundingClientRect().width*2)}));
       return {id:s.dataset.page,canvas:{x:b.x,y:b.y,width:b.width,height:b.height},overflow,layoutWarnings,missingImages,imageDetailWarnings};
     });
+    const {warnings, listColumns} = await slide.evaluate(inspectVisuals);
+    item.visualWarnings = warnings;
+    if (listColumns) {
+      if (!lists.has(listColumns)) lists.set(listColumns, []);
+      lists.get(listColumns).push(item);
+    }
     item.position=i+1;report.push(item);
   }
+  for (const group of lists.values()) {
+    if (group.length < 3) continue;
+    const pages = group.map(page => page.id);
+    group[0].visualWarnings.push({
+      code:'repeated-list', pages,
+      reason:'多页使用相似的左标签右说明清单。检查是否确需并列查阅，时间顺序、对照或案例可换用更直接的构图。'
+    });
+  }
   const issues=report.filter(x=>Math.abs(x.canvas.x)>.01||Math.abs(x.canvas.y)>.01||Math.abs(x.canvas.width-WIDTH)>.01||Math.abs(x.canvas.height-HEIGHT)>.01||x.overflow.length||x.missingImages.length);
-  return {version:VERSION,pages:state.ids.length,logicalSize:[WIDTH,HEIGHT],passed:!issues.length&&!state.errors.length&&!state.failedRequests.length,errors:state.errors,failedRequests:state.failedRequests,issues,report,note:'Automatic checks do not replace full-page visual inspection. Visible layout overflow is a review warning; text clipped by overflow rules or escaping the canvas fails. Image-detail warnings describe original asset limits; they do not imply new detail is generated.'};
+  const visualWarnings = report.reduce((total, page) => total + page.visualWarnings.length, 0);
+  return {version:VERSION,pages:state.ids.length,logicalSize:[WIDTH,HEIGHT],passed:!issues.length&&!state.errors.length&&!state.failedRequests.length,errors:state.errors,failedRequests:state.failedRequests,issues,report,visualWarnings,note:'passed covers technical checks only. Review visualWarnings and inspect the rendered pages even if no warnings appear. Visible layout overflow is a review warning; text clipped by overflow rules or escaping the canvas fails. Image-detail warnings describe original asset limits; they do not imply new detail is generated.'};
 }
 function sourceFingerprint(state) {
   const parts=[['tool',sha(fs.readFileSync(fileURLToPath(import.meta.url)))]];
@@ -280,11 +378,12 @@ async function main(){
   const state=await openDeck(opts);
   try{
     const audit=await auditDeck(state);writeJson(path.join(opts.out,'check-report.json'),audit);
-    if(!audit.passed){console.error(JSON.stringify({passed:false,report:path.join(opts.out,'check-report.json'),issues:audit.issues,errors:audit.errors,failedRequests:audit.failedRequests},null,2));process.exitCode=1;return;}
+    const review = {visualWarnings:audit.visualWarnings, report:path.join(opts.out,'check-report.json')};
+    if(!audit.passed){console.error(JSON.stringify({passed:false,...review,issues:audit.issues,errors:audit.errors,failedRequests:audit.failedRequests},null,2));process.exitCode=1;return;}
     let result={passed:true,pages:audit.pages,layoutWarnings:audit.report.reduce((n,p)=>n+p.layoutWarnings.length,0),report:path.join(opts.out,'check-report.json')};
     if(opts.command==='render')result=await renderDeck(state,opts,audit);
     if(opts.command==='pdf')result=await exportPdf(state,opts);
-    console.log(JSON.stringify(result,null,2));
+    console.log(JSON.stringify({...result,...review},null,2));
   }finally{await state.browser.close();}
 }
 main().catch(e=>{console.error(`宇苹果: ${e.message}`);process.exitCode=1;});

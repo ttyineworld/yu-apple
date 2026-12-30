@@ -5,7 +5,6 @@ import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 
 const source=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-if(!fs.existsSync(path.join(source,'SKILL.md')))throw new Error('Incomplete package: SKILL.md is missing.');
 const args=process.argv.slice(2);
 if(args.includes('--help')){
  console.log('Usage: node scripts/install.mjs [--dest SKILLS_DIRECTORY] [--replace]\nDefault: $CODEX_HOME/skills or ~/.codex/skills. Existing installations are never overwritten without --replace.');
@@ -18,6 +17,18 @@ for(let i=0;i<args.length;i++){
  else if(args[i]==='--replace')replace=true;
  else throw new Error('Unknown or incomplete argument: '+args[i]);
 }
+// Check the complete kit before moving any existing installation.
+const required = ['SKILL.md', 'assets/template.html', 'assets/visual-reference.jpg',
+  'scripts/deck.mjs', 'package.json', 'package-lock.json'];
+const entry = path.join(source, 'SKILL.md');
+if (fs.existsSync(entry)) {
+  for (const match of fs.readFileSync(entry, 'utf8').matchAll(/\]\((references\/[^)]+\.md)\)/g)) {
+    required.push(match[1]);
+  }
+}
+const missing = required.filter(file => !fs.statSync(path.join(source, file), { throwIfNoEntry: false })?.isFile());
+if (missing.length) throw new Error('Incomplete yu-apple package. Missing: ' + missing.join(', '));
+const {version} = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
 const destination=path.join(destRoot,'yu-apple');
 if(destination===source)throw new Error('Source and destination are identical; choose another skills directory.');
 const blocked=new Set(['.git','node_modules','out','output','.tmp','.DS_Store']);
@@ -43,4 +54,4 @@ catch(error){
  if(backup)fs.renameSync(backup,destination);
  throw error;
 }
-console.log(JSON.stringify({installed:destination,backup:backup||null,next:'Open a new turn and invoke $yu-apple. For rendering, install the package dependencies and Chromium in this folder.'},null,2));
+console.log(JSON.stringify({version,installed:destination,backup:backup||null,next:'Open a new turn and invoke $yu-apple. For rendering, install the package dependencies and Chromium in this folder.'},null,2));
