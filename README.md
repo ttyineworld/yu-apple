@@ -26,6 +26,8 @@
 
 ## 给第一次使用的伙伴
 
+如果只是想先拿一份材料看看成片节奏，不急着配本地环境，可以直接在浏览器里[上传文档在线生成 16:9 演示稿](https://socialistic.ai/zh/skill/yu-apple-30ca51?utm_source=github&utm_medium=readme&utm_campaign=20261221-design-skills&utm_content=hyperlink)。需要装进本地 AI 编程助手使用时，再按下面步骤走：
+
 1. 下载并解压整个 `yu-apple` 文件夹。
 2. 把文件夹交给你使用的 AI 编程助手，说：
 
